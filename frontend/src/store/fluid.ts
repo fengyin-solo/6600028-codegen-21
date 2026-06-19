@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
-import { SPHEngine, DEFAULT_PARAMS, PRESETS } from '../utils/sph-engine'
-import type { SimParams, Preset, Particle } from '../types'
+import { SPHEngine, DEFAULT_PARAMS, PRESETS, DYE_PRESETS, DEFAULT_DYE_PARAMS } from '../utils/sph-engine'
+import type { SimParams, Preset, Particle, DyeParams, DyePreset, DyeColor, InteractionMode } from '../types'
 
 export const useFluidStore = defineStore('fluid', {
   state: () => ({
@@ -15,6 +15,11 @@ export const useFluidStore = defineStore('fluid', {
     _lastTime: 0,
     _fpsAccum: 0,
     _fpsFrames: 0,
+    mode: 'impulse' as InteractionMode,
+    dyeParams: { ...DEFAULT_DYE_PARAMS } as DyeParams,
+    currentDye: DYE_PRESETS[0] as DyePreset,
+    showVelocityColor: false,
+    _isMouseDown: false,
   }),
   getters: {
     particleArray: (state) => state.engine?.particles ?? [],
@@ -27,6 +32,14 @@ export const useFluidStore = defineStore('fluid', {
       if (!state.engine || state.engine.particles.length === 0) return 0
       return Math.max(...state.engine.particles.map(p => Math.sqrt(p.vx * p.vx + p.vy * p.vy)))
     },
+    totalDyeAmount: (state) => {
+      if (!state.engine || state.engine.particles.length === 0) return 0
+      let sum = 0
+      for (const p of state.engine.particles) {
+        sum += (p.dyeR + p.dyeG + p.dyeB) / 3
+      }
+      return sum / state.engine.particles.length
+    },
   },
   actions: {
     initSimulation(preset?: Preset) {
@@ -36,7 +49,7 @@ export const useFluidStore = defineStore('fluid', {
         this.particleCount = preset.particleCount
       }
       const canvas = { width: 800, height: 500 }
-      this.engine = new SPHEngine(this.particleCount, canvas.width, canvas.height, this.params)
+      this.engine = new SPHEngine(this.particleCount, canvas.width, canvas.height, this.params, this.dyeParams)
       this.engine.initParticles(this.currentPreset.initialConfig, this.particleCount)
       this.frameCount = 0
       this.fps = 0
@@ -58,7 +71,6 @@ export const useFluidStore = defineStore('fluid', {
           this._fpsAccum = 0
           this._fpsFrames = 0
         }
-        // Sub-steps for stability
         const subSteps = 3
         for (let s = 0; s < subSteps; s++) {
           this.engine.step()
@@ -95,6 +107,38 @@ export const useFluidStore = defineStore('fluid', {
           this.engine['cellSize'] = value
         }
       }
+    },
+    setMode(mode: InteractionMode) {
+      this.mode = mode
+    },
+    setCurrentDye(preset: DyePreset) {
+      this.currentDye = preset
+    },
+    updateDyeParam(key: keyof DyeParams, value: number) {
+      this.dyeParams[key] = value
+      if (this.engine) {
+        this.engine.dyeParams[key] = value
+      }
+    },
+    interactAt(x: number, y: number) {
+      if (!this.engine) return
+      if (this.mode === 'impulse') {
+        this.engine.applyImpulse(x, y, 300)
+      } else if (this.mode === 'dye') {
+        this.engine.dropDye(x, y, this.currentDye.color)
+      }
+    },
+    dropDyeAt(x: number, y: number, color: DyeColor) {
+      this.engine?.dropDye(x, y, color)
+    },
+    clearDye() {
+      this.engine?.clearDye()
+    },
+    setMouseDown(down: boolean) {
+      this._isMouseDown = down
+    },
+    toggleVelocityColor() {
+      this.showVelocityColor = !this.showVelocityColor
     },
   },
 })

@@ -1,4 +1,4 @@
-import type { Particle, SimParams, Preset } from '../types'
+import type { Particle, SimParams, Preset, DyeColor, DyeParams, DyePreset } from '../types'
 
 export const DEFAULT_PARAMS: SimParams = {
   gravity: 9.8,
@@ -11,6 +11,22 @@ export const DEFAULT_PARAMS: SimParams = {
   damping: 0.5,
   boundaryStiffness: 10000,
 }
+
+export const DEFAULT_DYE_PARAMS: DyeParams = {
+  diffusionRate: 0.15,
+  decayRate: 0.0008,
+  dropRadius: 70,
+  dropAmount: 0.9,
+}
+
+export const DYE_PRESETS: DyePreset[] = [
+  { name: 'red',     label: '红色', hex: '#ef4444', color: { r: 1.0, g: 0.15, b: 0.15 } },
+  { name: 'green',   label: '绿色', hex: '#22c55e', color: { r: 0.15, g: 1.0, b: 0.35 } },
+  { name: 'blue',    label: '蓝色', hex: '#3b82f6', color: { r: 0.20, g: 0.45, b: 1.0 } },
+  { name: 'yellow',  label: '黄色', hex: '#eab308', color: { r: 1.0, g: 0.85, b: 0.10 } },
+  { name: 'magenta', label: '品红', hex: '#ec4899', color: { r: 1.0, g: 0.30, b: 0.70 } },
+  { name: 'cyan',    label: '青色', hex: '#06b6d4', color: { r: 0.10, g: 0.85, b: 0.95 } },
+]
 
 export const PRESETS: Preset[] = [
   {
@@ -73,18 +89,25 @@ function viscosityLaplacian(r: number, h: number): number {
   return coeff * (h - r)
 }
 
+// Clamp helper
+function clamp(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v
+}
+
 export class SPHEngine {
   particles: Particle[] = []
   params: SimParams
+  dyeParams: DyeParams
   width: number
   height: number
   private grid: Map<number, number[]> = new Map()
   private cellSize: number = 0
 
-  constructor(count: number, width: number, height: number, params?: Partial<SimParams>) {
+  constructor(count: number, width: number, height: number, params?: Partial<SimParams>, dyeParams?: Partial<DyeParams>) {
     this.width = width
     this.height = height
     this.params = { ...DEFAULT_PARAMS, ...params }
+    this.dyeParams = { ...DEFAULT_DYE_PARAMS, ...dyeParams }
     this.cellSize = this.params.smoothingRadius
   }
 
@@ -94,7 +117,6 @@ export class SPHEngine {
 
     switch (config) {
       case 'dam': {
-        // Particles in left 1/3, full height
         const spacing = 8
         const cols = Math.floor(this.width / 3 / spacing)
         const rows = Math.floor(this.height / spacing) - 2
@@ -111,7 +133,6 @@ export class SPHEngine {
         break
       }
       case 'drop': {
-        // Circular blob at top center
         const cx = this.width / 2
         const cy = this.height * 0.25
         const radius = Math.sqrt(n) * 4
@@ -127,7 +148,6 @@ export class SPHEngine {
             }
           }
         }
-        // Fill remaining randomly within the circle
         while (this.particles.length < n) {
           const angle = Math.random() * 2 * PI
           const r = Math.sqrt(Math.random()) * radius
@@ -139,7 +159,6 @@ export class SPHEngine {
         break
       }
       case 'fountain': {
-        // Emit from bottom center
         const cx = this.width / 2
         for (let i = 0; i < n; i++) {
           const spread = 30
@@ -154,7 +173,6 @@ export class SPHEngine {
         break
       }
       case 'wave': {
-        // Sine wave pattern
         const spacing = 7
         const cols = Math.floor(this.width * 0.8 / spacing)
         const rows = Math.floor(n / cols)
@@ -182,7 +200,7 @@ export class SPHEngine {
   }
 
   private createParticle(x: number, y: number): Particle {
-    return { x, y, vx: 0, vy: 0, density: 0, pressure: 0, fx: 0, fy: 0 }
+    return { x, y, vx: 0, vy: 0, density: 0, pressure: 0, fx: 0, fy: 0, dyeR: 0, dyeG: 0, dyeB: 0 }
   }
 
   private buildGrid() {
@@ -226,10 +244,8 @@ export class SPHEngine {
     const m = particleMass
     const n = this.particles.length
 
-    // Step 1: Build spatial hash grid
     this.buildGrid()
 
-    // Step 2: Compute density for each particle
     for (let i = 0; i < n; i++) {
       const pi = this.particles[i]
       let density = 0
@@ -242,11 +258,9 @@ export class SPHEngine {
         density += m * poly6(r, h)
       }
       pi.density = Math.max(density, restDensity * 0.1)
-      // Step 3: Compute pressure
       pi.pressure = gasConstant * (pi.density - restDensity)
     }
 
-    // Step 4-5: Compute forces (pressure + viscosity)
     for (let i = 0; i < n; i++) {
       const pi = this.particles[i]
       let fpx = 0, fpy = 0
@@ -261,27 +275,22 @@ export class SPHEngine {
         const r = Math.sqrt(dx * dx + dy * dy)
         if (r < 1e-6 || r >= h) continue
 
-        // Direction unit vector
         const nx = dx / r
         const ny = dy / r
 
-        // Pressure force (Spiky gradient)
         const pressureForce = -m * (pi.pressure + pj.pressure) / (2 * pj.density) * spikyGrad(r, h)
         fpx += pressureForce * nx
         fpy += pressureForce * ny
 
-        // Viscosity force (Laplacian)
         const viscForce = viscosity * m / pj.density * viscosityLaplacian(r, h)
         fvx += viscForce * (pj.vx - pi.vx)
         fvy += viscForce * (pj.vy - pi.vy)
       }
 
-      // Step 6: Sum forces + gravity
       pi.fx = fpx + fvx
-      pi.fy = fpy + fvy + pi.density * gravity * 10  // gravity scaled
+      pi.fy = fpy + fvy + pi.density * gravity * 10
     }
 
-    // Step 7: Update velocity + position (Symplectic Euler)
     for (let i = 0; i < n; i++) {
       const p = this.particles[i]
       const ax = p.fx / p.density
@@ -291,7 +300,6 @@ export class SPHEngine {
       p.x += p.vx * dt
       p.y += p.vy * dt
 
-      // Step 8: Boundary collision
       const margin = 5
       if (p.x < margin) {
         p.x = margin
@@ -309,6 +317,75 @@ export class SPHEngine {
         p.y = this.height - margin
         p.vy = -Math.abs(p.vy) * damping
       }
+    }
+
+    this.stepDye()
+  }
+
+  private stepDye() {
+    const { diffusionRate, decayRate } = this.dyeParams
+    const { smoothingRadius: h, particleMass: m, dt } = this.params
+    const n = this.particles.length
+
+    const deltaR = new Float32Array(n)
+    const deltaG = new Float32Array(n)
+    const deltaB = new Float32Array(n)
+
+    for (let i = 0; i < n; i++) {
+      const pi = this.particles[i]
+      const neighbors = this.getNeighbors(pi.x, pi.y)
+      let dr = 0, dg = 0, db = 0
+
+      for (const j of neighbors) {
+        if (i === j) continue
+        const pj = this.particles[j]
+        const dx = pi.x - pj.x
+        const dy = pi.y - pj.y
+        const r = Math.sqrt(dx * dx + dy * dy)
+        if (r < 1e-6 || r >= h) continue
+
+        const w = viscosityLaplacian(r, h) * m / pj.density
+        dr += (pj.dyeR - pi.dyeR) * w
+        dg += (pj.dyeG - pi.dyeG) * w
+        db += (pj.dyeB - pi.dyeB) * w
+      }
+
+      deltaR[i] = diffusionRate * dr * dt
+      deltaG[i] = diffusionRate * dg * dt
+      deltaB[i] = diffusionRate * db * dt
+    }
+
+    const decayFactor = Math.max(0, 1 - decayRate)
+    for (let i = 0; i < n; i++) {
+      const p = this.particles[i]
+      p.dyeR = clamp((p.dyeR + deltaR[i]) * decayFactor, 0, 1)
+      p.dyeG = clamp((p.dyeG + deltaG[i]) * decayFactor, 0, 1)
+      p.dyeB = clamp((p.dyeB + deltaB[i]) * decayFactor, 0, 1)
+    }
+  }
+
+  dropDye(x: number, y: number, color: DyeColor) {
+    const { dropRadius, dropAmount } = this.dyeParams
+    const r2 = dropRadius * dropRadius
+    for (const p of this.particles) {
+      const dx = p.x - x
+      const dy = p.y - y
+      const dist2 = dx * dx + dy * dy
+      if (dist2 < r2) {
+        const t = 1 - Math.sqrt(dist2) / dropRadius
+        const w = t * t * dropAmount
+        p.dyeR = clamp(p.dyeR + color.r * w, 0, 1)
+        p.dyeG = clamp(p.dyeG + color.g * w, 0, 1)
+        p.dyeB = clamp(p.dyeB + color.b * w, 0, 1)
+      }
+    }
+  }
+
+  clearDye() {
+    for (const p of this.particles) {
+      p.dyeR = 0
+      p.dyeG = 0
+      p.dyeB = 0
     }
   }
 

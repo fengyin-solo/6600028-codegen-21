@@ -1,3 +1,16 @@
+export interface DyeColor {
+  r: number;
+  g: number;
+  b: number;
+}
+
+export interface DyePreset {
+  name: string;
+  label: string;
+  color: DyeColor;
+  hex: string;
+}
+
 export interface Particle {
   x: number;
   y: number;
@@ -7,6 +20,9 @@ export interface Particle {
   pressure: number;
   fx: number;
   fy: number;
+  dyeR: number;
+  dyeG: number;
+  dyeB: number;
 }
 
 export interface SimParams {
@@ -20,6 +36,15 @@ export interface SimParams {
   damping: number;
   boundaryStiffness: number;
 }
+
+export interface DyeParams {
+  diffusionRate: number;
+  decayRate: number;
+  dropRadius: number;
+  dropAmount: number;
+}
+
+export type InteractionMode = 'impulse' | 'dye';
 
 export interface Preset {
   name: string;
